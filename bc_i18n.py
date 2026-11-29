@@ -42,6 +42,7 @@ EN: dict[str, str] = {
     "Все": "All",
     "Авто": "Auto",
     "Авто (лучшее доступное)": "Auto (best available)",
+    "Без лейбла": "No label",
     "Альбом": "Album",
     "Трек": "Track",
     "Альбомы": "Albums",
@@ -349,6 +350,8 @@ EN: dict[str, str] = {
         "Unknown field “{field}” in the template. Available: {fields}.",
     "Не удалось применить шаблон имени: {error}":
         "Could not apply the filename template: {error}",
+    "Не удалось определить лейбл для {artist} — {title}: {error}":
+        "Could not determine the label for {artist} — {title}: {error}",
     "Не установлен HTTP-клиент. Установите зависимости: pip install curl_cffi beautifulsoup4 browser_cookie3":
         "No HTTP client is installed. Install dependencies: pip install curl_cffi beautifulsoup4 browser_cookie3",
     "Сетевая ошибка: {error}": "Network error: {error}",
