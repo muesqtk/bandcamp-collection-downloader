@@ -86,6 +86,7 @@ DEFAULT_THREADS = 4
 # JSON-данные каждой страницы (сотни мегабайт).
 PAGE_CACHE_ENTRIES = 3
 DOWNLOAD_CACHE_ENTRIES = 512
+LABEL_CACHE_ENTRIES = 512
 
 FORMAT_EXTENSIONS = {
     "aac-hi": ".m4a",
@@ -173,6 +174,7 @@ TEMPLATE_FIELDS = {
     "artist",
     "album",
     "title",
+    "label",
     "year",
     "purchased",
     "type",
@@ -180,6 +182,49 @@ TEMPLATE_FIELDS = {
     "id",
     "key",
 }
+
+LABEL_FIELD_NAMES = (
+    "record_label_name", "record_label", "label_name", "bandcamp_label",
+    "label_data", "publisher_name", "publisher", "label",
+)
+LABEL_VALUE_NAMES = ("name", "title", "display_name", "label_name", "value")
+
+
+def _label_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        for key in LABEL_VALUE_NAMES:
+            if key in value:
+                label = _label_text(value[key])
+                if label:
+                    return label
+    elif isinstance(value, (list, tuple)):
+        for entry in value:
+            label = _label_text(entry)
+            if label:
+                return label
+    return ""
+
+
+def extract_release_label(data: Any) -> str:
+    """Extract a record-label name from Bandcamp's nested page/collection data."""
+    if isinstance(data, dict):
+        for key in LABEL_FIELD_NAMES:
+            if key in data:
+                label = _label_text(data[key])
+                if label:
+                    return label
+        for value in data.values():
+            label = extract_release_label(value)
+            if label:
+                return label
+    elif isinstance(data, (list, tuple)):
+        for entry in data:
+            label = extract_release_label(entry)
+            if label:
+                return label
+    return ""
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -242,6 +287,7 @@ class CollectionItem:
     item_url: str
     redownload_url: str
     art_id: Optional[int] = None
+    label: str = ""
     tralbum_type: str = ""
     state: str = ""
     message: str = ""
@@ -419,6 +465,18 @@ def validate_template(template: str) -> None:
             )
 
 
+def template_uses_field(template: str, field_name: str) -> bool:
+    """Return whether a filename template references a field."""
+    try:
+        return any(
+            name is not None
+            and name.split(".")[0].split("[")[0] == field_name
+            for _, name, _, _ in Formatter().parse(template or "")
+        )
+    except ValueError:
+        return False
+
+
 def render_template(template: str, values: dict[str, Any], out_dir: Path) -> Path:
     parts = re.split(r"[\\/]+", (template or "").strip())
     rendered: list[str] = []
@@ -444,6 +502,7 @@ def build_base_path(out_dir: Path, template: str, item: CollectionItem, fmt: str
         "artist": item.artist,
         "album": item.album_title or item.title,
         "title": item.title,
+        "label": item.label or tr("Без лейбла"),
         "year": item.year,
         "purchased": item.purchased_display,
         "type": item.kind,
@@ -458,6 +517,7 @@ def preview_template(template: str, out_dir: Path, fmt: str) -> Path:
     dummy = CollectionItem(
         key="t0", item_id=0, kind="album", artist="Artist", title="Album",
         album_title="Album", purchased_raw="", item_url="", redownload_url="",
+        label="Label",
         tralbum_type="a",
     )
     return build_base_path(out_dir, template, dummy, fmt or "mp3-320")
@@ -664,12 +724,14 @@ class HttpClient:
         self._dl_cache: OrderedDict[
             tuple[str, Optional[int]], DownloadInfo
         ] = OrderedDict()
+        self._label_cache: OrderedDict[str, str] = OrderedDict()
 
     def clear_caches(self) -> None:
         """Освобождает сетевые кэши (например, перед новой коллекцией)."""
         with self._lock:
             self._cache.clear()
             self._dl_cache.clear()
+            self._label_cache.clear()
 
     # -- сессия ------------------------------------------------------------
 
@@ -689,6 +751,7 @@ class HttpClient:
             self._session = self._new_session()
             self._cache.clear()
             self._dl_cache.clear()
+            self._label_cache.clear()
             self.cookie_count = 0
             self.cookie_tuples = []
 
@@ -701,6 +764,7 @@ class HttpClient:
             self.cookie_tuples = []
             self._cache.clear()
             self._dl_cache.clear()
+            self._label_cache.clear()
             seen: set[tuple[str, str, str]] = set()
             for raw in cookies or []:
                 if len(raw) == 3:
@@ -1181,6 +1245,7 @@ class HttpClient:
                 item_url=str(raw.get("item_url") or ""),
                 redownload_url=str(url),
                 art_id=art_id,
+                label=extract_release_label(raw),
                 tralbum_type=str(tralbum_type),
             )
         return results, skipped
@@ -1266,6 +1331,26 @@ class HttpClient:
             while len(self._dl_cache) > DOWNLOAD_CACHE_ENTRIES:
                 self._dl_cache.popitem(last=False)
         return info
+
+    def get_release_label(self, item_url: str) -> str:
+        """Fetch a release page once and cache its record-label name."""
+        url = str(item_url or "").strip()
+        if not url:
+            return ""
+        with self._lock:
+            cached = self._label_cache.get(url)
+            if cached is not None:
+                self._label_cache.move_to_end(url)
+                return cached
+
+        data = self.get_page_data(url, cache=False)
+        label = extract_release_label(data)
+        with self._lock:
+            self._label_cache[url] = label
+            self._label_cache.move_to_end(url)
+            while len(self._label_cache) > LABEL_CACHE_ENTRIES:
+                self._label_cache.popitem(last=False)
+        return label
 
 
 # ---------------------------------------------------------------------------
@@ -1728,6 +1813,22 @@ class DownloadJob:
             return
 
         try:
+            if template_uses_field(self.options.template, "label") and not item.label:
+                try:
+                    item.label = self.client.get_release_label(item.item_url)
+                except Exception as exc:
+                    self._log(
+                        tr(
+                            "Не удалось определить лейбл для {artist} — {title}: {error}",
+                            artist=item.artist,
+                            title=item.title,
+                            error=exc,
+                        ),
+                        "warn",
+                    )
+                if not item.label:
+                    item.label = tr("Без лейбла")
+
             requested = self.options.fmt
 
             # Быстрая проверка без запроса к Bandcamp, если формат задан явно.

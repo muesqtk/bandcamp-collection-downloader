@@ -208,6 +208,7 @@ Available fields:
 | `{artist}` | artist |
 | `{album}` | album title (for a track: track title) |
 | `{title}` | item title |
+| `{label}` | release record label (or `No label` if unavailable) |
 | `{year}` | purchase year |
 | `{purchased}` | purchase date (`YYYY-MM-DD` in English, `DD.MM.YYYY` in Russian) |
 | `{type}` | `album` or `track` |
@@ -217,7 +218,17 @@ Available fields:
 
 A `/` creates subfolders. Characters invalid on Windows are replaced with `-`,
 and reserved names (`CON`, `NUL`, …) are escaped. Example:
-`{artist}/{year} - {album}`.
+`{label}/{artist}/{album}` groups releases by label. If collection data has
+no label, the release page is checked only when the template uses `{label}`;
+items without a label go into `No label`.
+
+## Tests
+
+Run the standard-library test suite with:
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## Settings and files
 
