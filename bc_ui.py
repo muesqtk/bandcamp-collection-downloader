@@ -1707,7 +1707,12 @@ class AppBase:
             self.folder_var.get().strip() or core.default_output_dir()
         )
         any_format = fmt == "auto"
+        by_page = core.template_uses_field(template, "label")
         for item in items:
+            # The final path is only known after release metadata is resolved.
+            if by_page and (not item.label_resolved or not item.page_artist):
+                item.exists = False
+                continue
             try:
                 base = core.build_base_path(out_dir, template, item, fmt)
                 item.exists = core.is_already_downloaded(

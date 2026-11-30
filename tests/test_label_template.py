@@ -23,18 +23,35 @@ class LabelTemplateTests(unittest.TestCase):
             tralbum_type="a",
         )
 
-    def test_extracts_simple_label(self):
+    def test_page_owner_and_release_artist_are_distinct(self):
+        source = """<script data-band='{"name":"Example Records"}'
+            data-tralbum='{"artist":"Example Artist"}'></script>"""
+        self.assertEqual(core.extract_release_page_names(source),
+                         ("Example Records", "Example Artist"))
+
+    def test_visible_page_header_and_artist_credit(self):
+        source = """<div id="band-name-location"><span class="title">
+            Label &amp; Co.</span></div>
+            <div id="name-section"><h3>by <a>Another Artist</a></h3></div>"""
+        self.assertEqual(core.extract_release_page_names(source),
+                         ("Label & Co.", "Another Artist"))
+
+    def test_ignores_unrelated_label_metadata(self):
+        source = """<div id="pagedata" data-blob='{"label":"Buy now"}'></div>"""
+        self.assertEqual(core.extract_release_page_names(source), ("", ""))
+
+    def test_artist_credit_changes_only_page_layout(self):
+        item = self.make_item("Example Records")
+        item.artist = "Example Records"
+        item.page_artist = "Example Artist"
         self.assertEqual(
-            core.extract_release_label({"label": "Example Records"}),
-            "Example Records",
+            core.build_base_path(Path("downloads"), "{label}/{artist}/{album}", item, "flac"),
+            Path("downloads/Example Records/Example Artist/Example Album"),
         )
-
-    def test_extracts_nested_label_object(self):
-        data = {"tralbum": {"record_label": {"name": "Example Records"}}}
-        self.assertEqual(core.extract_release_label(data), "Example Records")
-
-    def test_missing_label_returns_empty_string(self):
-        self.assertEqual(core.extract_release_label({"artist": "Example"}), "")
+        self.assertEqual(
+            core.build_base_path(Path("downloads"), "{artist}/{album}", item, "flac"),
+            Path("downloads/Example Records/Example Album"),
+        )
 
     def test_label_placeholder_builds_nested_path(self):
         path = core.build_base_path(

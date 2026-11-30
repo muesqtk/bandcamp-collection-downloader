@@ -512,7 +512,7 @@ Filename template
 {artist}    artist
 {album}     album title (for a track: track title)
 {title}     item title
-{label}     record label (or "No label" when unavailable)
+{label}     Bandcamp storefront name (or "No label" when unavailable)
 {year}      purchase year
 {purchased} purchase date
 {type}      album / track
@@ -521,9 +521,9 @@ Filename template
 {key}       purchase key
 
 A / creates subfolders. Default: {artist}/{album}
-Example for label grouping: {label}/{artist}/{album}. If collection data has
-no label, the release page is checked when {label} is used; missing labels
-are placed in "No label".
+Example: {label}/{artist}/{album} uses the name of the Bandcamp page
+that hosts the release, then its credited artist. For an independent artist
+both names may match. If the page cannot be read, collection data is used.
 
 Good to know
 
@@ -609,7 +609,7 @@ Bandcamp хранит альбомы в ZIP-архиве, а отдельные 
 {artist}    исполнитель
 {album}     название альбома (для трека — название трека)
 {title}     название позиции
-{label}     лейбл релиза (если не найден — «Без лейбла»)
+{label}     название страницы Bandcamp (если неизвестно — «Без лейбла»)
 {year}      год покупки
 {purchased} дата покупки
 {type}      album / track
@@ -618,9 +618,10 @@ Bandcamp хранит альбомы в ZIP-архиве, а отдельные 
 {key}       ключ покупки
 
 Символ / создаёт подпапки. По умолчанию: {artist}/{album}
-Для сортировки по лейблам используйте {label}/{artist}/{album}. Если в
-данных коллекции лейбл отсутствует, приложение проверит страницу релиза
-при использовании {label}; позиции без лейбла попадут в «Без лейбла».
+Шаблон {label}/{artist}/{album} использует название страницы Bandcamp,
+на которой опубликован релиз, затем имя исполнителя релиза. У независимого
+артиста оба имени могут совпадать. Если страница недоступна, используются
+данные коллекции.
 
 Полезно знать
 

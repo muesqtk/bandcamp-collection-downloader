@@ -245,8 +245,8 @@ EN: dict[str, str] = {
     "Эти настройки сохраняются между запусками.":
         "These settings are saved between launches.",
     "Шаблон имени:": "Filename template:",
-    "Доступные поля: {artist}, {album}, {title}, {year}, {purchased}, {type}, {format}, {id}, {key}.\nСимвол / создаёт вложенные папки. Например: {artist}/{year} - {album}":
-        "Available fields: {artist}, {album}, {title}, {year}, {purchased}, {type}, {format}, {id}, {key}.\nA / creates subfolders. For example: {artist}/{year} - {album}",
+    "Доступные поля: {artist}, {album}, {title}, {label}, {year}, {purchased}, {type}, {format}, {id}, {key}.\nСимвол / создаёт вложенные папки. Например: {label}/{artist}/{album}":
+        "Available fields: {artist}, {album}, {title}, {label}, {year}, {purchased}, {type}, {format}, {id}, {key}.\nA / creates subfolders. For example: {label}/{artist}/{album}",
     "Пример пути:": "Path preview:",
     "  (+ расширение .zip / .mp3 / .flac …)": "  (+ .zip / .mp3 / .flac extension …)",
     "Прокси:": "Proxy:",
@@ -351,7 +351,7 @@ EN: dict[str, str] = {
     "Не удалось применить шаблон имени: {error}":
         "Could not apply the filename template: {error}",
     "Не удалось определить лейбл для {artist} — {title}: {error}":
-        "Could not determine the label for {artist} — {title}: {error}",
+        "Could not determine the Bandcamp page name for {artist} — {title}: {error}",
     "Не установлен HTTP-клиент. Установите зависимости: pip install curl_cffi beautifulsoup4 browser_cookie3":
         "No HTTP client is installed. Install dependencies: pip install curl_cffi beautifulsoup4 browser_cookie3",
     "Сетевая ошибка: {error}": "Network error: {error}",

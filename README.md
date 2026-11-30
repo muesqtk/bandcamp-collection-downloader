@@ -208,7 +208,7 @@ Available fields:
 | `{artist}` | artist |
 | `{album}` | album title (for a track: track title) |
 | `{title}` | item title |
-| `{label}` | release record label (or `No label` if unavailable) |
+| `{label}` | Bandcamp storefront (page owner) name, or `No label` if unknown |
 | `{year}` | purchase year |
 | `{purchased}` | purchase date (`YYYY-MM-DD` in English, `DD.MM.YYYY` in Russian) |
 | `{type}` | `album` or `track` |
@@ -218,9 +218,12 @@ Available fields:
 
 A `/` creates subfolders. Characters invalid on Windows are replaced with `-`,
 and reserved names (`CON`, `NUL`, …) are escaped. Example:
-`{label}/{artist}/{album}` groups releases by label. If collection data has
-no label, the release page is checked only when the template uses `{label}`;
-items without a label go into `No label`.
+`{label}/{artist}/{album}` groups releases by the name of the Bandcamp page
+that hosts them, then by the credited release artist. This also works for
+artist-owned pages (the first two folder names may match). Release HTML is
+read without account cookies only when `{label}` is used. If unavailable,
+collection/download metadata is used. Existing-file detection for this layout
+is confirmed at download time; previously downloaded files are not moved.
 
 ## Tests
 

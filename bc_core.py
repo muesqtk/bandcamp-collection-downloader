@@ -183,48 +183,61 @@ TEMPLATE_FIELDS = {
     "key",
 }
 
-LABEL_FIELD_NAMES = (
-    "record_label_name", "record_label", "label_name", "bandcamp_label",
-    "label_data", "publisher_name", "publisher", "label",
-)
-LABEL_VALUE_NAMES = ("name", "title", "display_name", "label_name", "value")
+def _metadata_name(value: Any) -> str:
+    """Accept only a name, not arbitrary nested metadata or numeric IDs."""
+    return value.strip() if isinstance(value, str) else ""
 
 
-def _label_text(value: Any) -> str:
-    if isinstance(value, str):
-        return value.strip()
-    if isinstance(value, dict):
-        for key in LABEL_VALUE_NAMES:
-            if key in value:
-                label = _label_text(value[key])
-                if label:
-                    return label
-    elif isinstance(value, (list, tuple)):
-        for entry in value:
-            label = _label_text(entry)
-            if label:
-                return label
-    return ""
+def _json_attribute(node, attribute: str) -> dict:
+    if node is None:
+        return {}
+    raw = node.get(attribute)
+    if not isinstance(raw, str):
+        return {}
+    # BeautifulSoup already decodes HTML attributes. Try the original first
+    # so a literal ampersand or entity in a name is not decoded twice.
+    for candidate in (raw, html.unescape(raw)):
+        try:
+            data = json.loads(candidate)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
 
 
-def extract_release_label(data: Any) -> str:
-    """Extract a record-label name from Bandcamp's nested page/collection data."""
-    if isinstance(data, dict):
-        for key in LABEL_FIELD_NAMES:
-            if key in data:
-                label = _label_text(data[key])
-                if label:
-                    return label
-        for value in data.values():
-            label = extract_release_label(value)
-            if label:
-                return label
-    elif isinstance(data, (list, tuple)):
-        for entry in data:
-            label = extract_release_label(entry)
-            if label:
-                return label
-    return ""
+def extract_release_page_names(source: str) -> tuple[str, str]:
+    """Return (Bandcamp page owner, credited release artist) from release HTML."""
+    if BeautifulSoup is None:
+        raise BandcampError("beautifulsoup4 is required")
+    soup = BeautifulSoup(source, "html.parser")
+    band = _json_attribute(soup.select_one("[data-band]"), "data-band")
+    tralbum = _json_attribute(soup.select_one("[data-tralbum]"), "data-tralbum")
+    pagedata = _json_attribute(soup.select_one("#pagedata"), "data-blob")
+
+    owner = _metadata_name(band.get("name")) or _metadata_name(band.get("band_name"))
+    if not owner:
+        header = soup.select_one("#band-name-location .title, .band-name-location .title")
+        if header is not None:
+            owner = header.get_text(" ", strip=True)
+    if not owner:
+        for key in ("band", "band_data"):
+            data = pagedata.get(key)
+            if isinstance(data, dict):
+                owner = _metadata_name(data.get("name")) or _metadata_name(data.get("band_name"))
+                if owner:
+                    break
+
+    artist = _metadata_name(tralbum.get("artist"))
+    if not artist:
+        credit = soup.select_one("#name-section h3")
+        if credit is not None:
+            text = credit.get_text(" ", strip=True)
+            match = re.match(r"^by\s+(.+)$", text, flags=re.I)
+            if match:
+                artist = match.group(1).strip()
+    return owner, artist
+
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -296,6 +309,8 @@ class CollectionItem:
     selected: bool = True
     exists: bool = False
     final_size: int = 0
+    page_artist: str = ""
+    label_resolved: bool = False
 
     @property
     def is_album(self) -> bool:
@@ -499,7 +514,8 @@ def render_template(template: str, values: dict[str, Any], out_dir: Path) -> Pat
 
 def build_base_path(out_dir: Path, template: str, item: CollectionItem, fmt: str) -> Path:
     values = {
-        "artist": item.artist,
+        "artist": (item.page_artist or item.artist)
+        if template_uses_field(template, "label") else item.artist,
         "album": item.album_title or item.title,
         "title": item.title,
         "label": item.label or tr("Без лейбла"),
@@ -724,7 +740,7 @@ class HttpClient:
         self._dl_cache: OrderedDict[
             tuple[str, Optional[int]], DownloadInfo
         ] = OrderedDict()
-        self._label_cache: OrderedDict[str, str] = OrderedDict()
+        self._label_cache: OrderedDict[str, tuple[str, str]] = OrderedDict()
 
     def clear_caches(self) -> None:
         """Освобождает сетевые кэши (например, перед новой коллекцией)."""
@@ -1245,7 +1261,11 @@ class HttpClient:
                 item_url=str(raw.get("item_url") or ""),
                 redownload_url=str(url),
                 art_id=art_id,
-                label=extract_release_label(raw),
+                # band_name is a collection hint for the storefront; the
+                # release page itself takes precedence in label mode.
+                label=_metadata_name(raw.get("band_name")),
+                page_artist=(_metadata_name(raw.get("item_artist"))
+                             or _metadata_name(raw.get("artist"))),
                 tralbum_type=str(tralbum_type),
             )
         return results, skipped
@@ -1332,25 +1352,36 @@ class HttpClient:
                 self._dl_cache.popitem(last=False)
         return info
 
-    def get_release_label(self, item_url: str) -> str:
-        """Fetch a release page once and cache its record-label name."""
+    def get_release_page_names(self, item_url: str) -> tuple[str, str]:
+        """Read public release HTML without sending account cookies."""
         url = str(item_url or "").strip()
-        if not url:
-            return ""
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return "", ""
+        # Ignore tracking parameters; keep release identity, including its host.
+        url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
         with self._lock:
             cached = self._label_cache.get(url)
             if cached is not None:
                 self._label_cache.move_to_end(url)
                 return cached
 
-        data = self.get_page_data(url, cache=False)
-        label = extract_release_label(data)
-        with self._lock:
-            self._label_cache[url] = label
-            self._label_cache.move_to_end(url)
-            while len(self._label_cache) > LABEL_CACHE_ENTRIES:
-                self._label_cache.popitem(last=False)
-        return label
+        session = make_http_session(self.proxy)
+        try:
+            response = session.get(url, timeout=min(self.timeout, 20))
+            if response.status_code != 200 or _looks_like_challenge(response.text):
+                raise BandcampError(f"HTTP {response.status_code}: release page unavailable")
+            names = extract_release_page_names(response.text)
+        finally:
+            session.close()
+        # Do not cache an empty/unsupported response as a successful lookup.
+        if names[0]:
+            with self._lock:
+                self._label_cache[url] = names
+                self._label_cache.move_to_end(url)
+                while len(self._label_cache) > LABEL_CACHE_ENTRIES:
+                    self._label_cache.popitem(last=False)
+        return names
 
 
 # ---------------------------------------------------------------------------
@@ -1813,9 +1844,22 @@ class DownloadJob:
             return
 
         try:
-            if template_uses_field(self.options.template, "label") and not item.label:
+            by_page = template_uses_field(self.options.template, "label")
+            if by_page and not item.label_resolved:
+                self._state(item, "working", tr("Получение ссылки…"))
                 try:
-                    item.label = self.client.get_release_label(item.item_url)
+                    owner, credited_artist = self.client.get_release_page_names(item.item_url)
+                    if owner:
+                        item.label = owner
+                    if credited_artist:
+                        item.page_artist = credited_artist
+                    if not owner:
+                        self._log(
+                            tr("Не удалось определить лейбл для {artist} — {title}: {error}",
+                               artist=item.artist, title=item.title,
+                               error=tr("неизвестно")),
+                            "warn",
+                        )
                 except Exception as exc:
                     self._log(
                         tr(
@@ -1826,13 +1870,15 @@ class DownloadJob:
                         ),
                         "warn",
                     )
-                if not item.label:
-                    item.label = tr("Без лейбла")
+                item.label_resolved = True
 
+            if self.cancelled:
+                raise CancelledError()
             requested = self.options.fmt
 
-            # Быстрая проверка без запроса к Bandcamp, если формат задан явно.
-            if self.options.skip_existing and requested != "auto":
+            # In page mode, wait for the purchase's artist credit if necessary.
+            if (self.options.skip_existing and requested != "auto"
+                    and (not by_page or item.page_artist)):
                 base = build_base_path(
                     self.options.out_dir, self.options.template, item, requested
                 )
@@ -1842,6 +1888,8 @@ class DownloadJob:
 
             self._state(item, "working", tr("Получение ссылки…"))
             info = self.client.get_download_info(item.redownload_url, item.item_id)
+            if by_page and not item.page_artist:
+                item.page_artist = info.artist or item.artist
             formats = sort_formats(info.downloads.keys())
 
             fmt, fallback = pick_format(info.downloads, requested)
