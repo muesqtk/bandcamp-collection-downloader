@@ -352,6 +352,10 @@ EN: dict[str, str] = {
         "Could not apply the filename template: {error}",
     "Не удалось определить лейбл для {artist} — {title}: {error}":
         "Could not determine the Bandcamp page name for {artist} — {title}: {error}",
+    "Название страницы Bandcamp не найдено: {page}":
+        "Bandcamp page name not found: {page}",
+    "Не удалось прочитать страницу Bandcamp {page}: {error}":
+        "Could not read Bandcamp page {page}: {error}",
     "Не установлен HTTP-клиент. Установите зависимости: pip install curl_cffi beautifulsoup4 browser_cookie3":
         "No HTTP client is installed. Install dependencies: pip install curl_cffi beautifulsoup4 browser_cookie3",
     "Сетевая ошибка: {error}": "Network error: {error}",

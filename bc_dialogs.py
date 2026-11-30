@@ -523,7 +523,7 @@ Filename template
 A / creates subfolders. Default: {artist}/{album}
 Example: {label}/{artist}/{album} uses the name of the Bandcamp page
 that hosts the release, then its credited artist. For an independent artist
-both names may match. If the page cannot be read, collection data is used.
+both names may match. If the page cannot be read, its URL hostname is used.
 
 Good to know
 
@@ -620,8 +620,8 @@ Bandcamp хранит альбомы в ZIP-архиве, а отдельные 
 Символ / создаёт подпапки. По умолчанию: {artist}/{album}
 Шаблон {label}/{artist}/{album} использует название страницы Bandcamp,
 на которой опубликован релиз, затем имя исполнителя релиза. У независимого
-артиста оба имени могут совпадать. Если страница недоступна, используются
-данные коллекции.
+артиста оба имени могут совпадать. Если страница недоступна, используется
+название из её адреса (поддомен или собственный домен).
 
 Полезно знать
 

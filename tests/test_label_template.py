@@ -2,6 +2,7 @@
 
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import bc_core as core
 
@@ -39,6 +40,48 @@ class LabelTemplateTests(unittest.TestCase):
     def test_ignores_unrelated_label_metadata(self):
         source = """<div id="pagedata" data-blob='{"label":"Buy now"}'></div>"""
         self.assertEqual(core.extract_release_page_names(source), ("", ""))
+
+    def test_http_200_release_with_challenge_script_is_accepted(self):
+        source = """<script src="/_fs-ch/script.js"></script>
+            <script data-band='{"name":"Example Records"}'
+            data-tralbum='{"artist":"Example Artist"}'></script>"""
+        self.assertEqual(core.release_response_names(200, source),
+                         ("Example Records", "Example Artist"))
+
+    def test_http_200_challenge_without_metadata_is_rejected(self):
+        with self.assertRaises(core.ChallengeError):
+            core.release_response_names(200, "<title>Client Challenge</title>")
+
+    def test_http_error_is_rejected(self):
+        with self.assertRaises(core.BandcampError):
+            core.release_response_names(403, "<html></html>")
+
+    def test_storefront_fallback_is_not_the_artist(self):
+        self.assertEqual(core.storefront_fallback(
+            "https://examplerecords.bandcamp.com/album/test"),
+            "examplerecords")
+        self.assertEqual(core.storefront_fallback(
+            "https://examplerecords.bandcamp.com/track/test"),
+            "examplerecords")
+        self.assertEqual(core.storefront_fallback(
+            "https://records.example.com/album/test"), "records.example.com")
+        self.assertEqual(core.storefront_fallback("https://bandcamp.com/album/test"), "")
+
+    def test_storefront_cache_does_not_reuse_artist(self):
+        with patch.object(core, "make_http_session", return_value=Mock()):
+            client = core.HttpClient()
+        response = Mock(status_code=200, text=(
+            """<script data-band='{"name":"Example Records"}'
+            data-tralbum='{"artist":"First Artist"}'></script>"""))
+        with patch.object(client, "request", return_value=response) as request:
+            self.assertEqual(client.get_release_page_names(
+                "https://examplerecords.bandcamp.com/album/first"),
+                ("Example Records", "First Artist"))
+            self.assertEqual(client.get_release_page_names(
+                "https://examplerecords.bandcamp.com/album/second"),
+                ("Example Records", ""))
+            request.assert_called_once()
+            self.assertFalse(request.call_args.kwargs["allow_redirects"])
 
     def test_artist_credit_changes_only_page_layout(self):
         item = self.make_item("Example Records")

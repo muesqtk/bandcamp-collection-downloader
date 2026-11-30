@@ -206,13 +206,32 @@ def _json_attribute(node, attribute: str) -> dict:
     return {}
 
 
+def storefront_host(item_url: str) -> str:
+    """Return the host of a release, excluding the central Bandcamp site."""
+    try:
+        parsed = urllib.parse.urlsplit(item_url or "")
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("http", "https") or host in ("bandcamp.com", "www.bandcamp.com"):
+        return ""
+    return host
+
+
+def storefront_fallback(item_url: str) -> str:
+    """Use a stable page address, independent of the credited artist."""
+    return storefront_host(item_url).removesuffix(".bandcamp.com")
+
+
 def extract_release_page_names(source: str) -> tuple[str, str]:
     """Return (Bandcamp page owner, credited release artist) from release HTML."""
     if BeautifulSoup is None:
         raise BandcampError("beautifulsoup4 is required")
     soup = BeautifulSoup(source, "html.parser")
-    band = _json_attribute(soup.select_one("[data-band]"), "data-band")
-    tralbum = _json_attribute(soup.select_one("[data-tralbum]"), "data-tralbum")
+    band = next((data for node in soup.select("[data-band]")
+                 if (data := _json_attribute(node, "data-band"))), {})
+    tralbum = next((data for node in soup.select("[data-tralbum]")
+                    if (data := _json_attribute(node, "data-tralbum"))), {})
     pagedata = _json_attribute(soup.select_one("#pagedata"), "data-blob")
 
     owner = _metadata_name(band.get("name")) or _metadata_name(band.get("band_name"))
@@ -236,7 +255,25 @@ def extract_release_page_names(source: str) -> tuple[str, str]:
             match = re.match(r"^by\s+(.+)$", text, flags=re.I)
             if match:
                 artist = match.group(1).strip()
+    if not owner:
+        site = soup.select_one('meta[property="og:site_name"]')
+        name = _metadata_name(site.get("content")) if site else ""
+        if name.casefold() != "bandcamp":
+            owner = name
     return owner, artist
+
+
+def release_response_names(status: int, source: str) -> tuple[str, str]:
+    """Validate HTTP and metadata before applying the heuristic challenge check."""
+    if status != 200:
+        raise BandcampError(f"HTTP {status}")
+    names = extract_release_page_names(source)
+    # Real release HTML may contain challenge-related script names too.
+    # Reject challenge HTML only if no usable release metadata was found.
+    if not names[0] and not names[1] and _looks_like_challenge(source):
+        raise ChallengeError(tr("Bandcamp вернул антибот-проверку вместо страницы. "
+                                "Откройте bandcamp.com в браузере, войдите в аккаунт и повторите."))
+    return names
 
 
 DEFAULT_HEADERS = {
@@ -741,6 +778,7 @@ class HttpClient:
             tuple[str, Optional[int]], DownloadInfo
         ] = OrderedDict()
         self._label_cache: OrderedDict[str, tuple[str, str]] = OrderedDict()
+        self._storefront_cache: OrderedDict[str, tuple[str, float]] = OrderedDict()
 
     def clear_caches(self) -> None:
         """Освобождает сетевые кэши (например, перед новой коллекцией)."""
@@ -748,6 +786,7 @@ class HttpClient:
             self._cache.clear()
             self._dl_cache.clear()
             self._label_cache.clear()
+            self._storefront_cache.clear()
 
     # -- сессия ------------------------------------------------------------
 
@@ -768,6 +807,7 @@ class HttpClient:
             self._cache.clear()
             self._dl_cache.clear()
             self._label_cache.clear()
+            self._storefront_cache.clear()
             self.cookie_count = 0
             self.cookie_tuples = []
 
@@ -781,6 +821,7 @@ class HttpClient:
             self._cache.clear()
             self._dl_cache.clear()
             self._label_cache.clear()
+            self._storefront_cache.clear()
             seen: set[tuple[str, str, str]] = set()
             for raw in cookies or []:
                 if len(raw) == 3:
@@ -1261,9 +1302,9 @@ class HttpClient:
                 item_url=str(raw.get("item_url") or ""),
                 redownload_url=str(url),
                 art_id=art_id,
-                # band_name is a collection hint for the storefront; the
-                # release page itself takes precedence in label mode.
-                label=_metadata_name(raw.get("band_name")),
+                # The release URL identifies its storefront even when the
+                # collection's band_name is the credited artist.
+                label=storefront_fallback(str(raw.get("item_url") or "")),
                 page_artist=(_metadata_name(raw.get("item_artist"))
                              or _metadata_name(raw.get("artist"))),
                 tralbum_type=str(tralbum_type),
@@ -1353,34 +1394,80 @@ class HttpClient:
         return info
 
     def get_release_page_names(self, item_url: str) -> tuple[str, str]:
-        """Read public release HTML without sending account cookies."""
+        """Resolve storefront once per host; artist credits remain release-specific."""
         url = str(item_url or "").strip()
         parsed = urllib.parse.urlsplit(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             return "", ""
-        # Ignore tracking parameters; keep release identity, including its host.
+        host = storefront_host(url)
         url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
         with self._lock:
             cached = self._label_cache.get(url)
             if cached is not None:
                 self._label_cache.move_to_end(url)
                 return cached
+            site = self._storefront_cache.get(host) if host else None
+            if site is not None and site[1] > time.monotonic():
+                self._storefront_cache.move_to_end(host)
+                # Never reuse another release's artist credit.
+                return site[0], ""
 
-        session = make_http_session(self.proxy)
+        names = ("", "")
         try:
-            response = session.get(url, timeout=min(self.timeout, 20))
-            if response.status_code != 200 or _looks_like_challenge(response.text):
-                raise BandcampError(f"HTTP {response.status_code}: release page unavailable")
-            names = extract_release_page_names(response.text)
-        finally:
-            session.close()
-        # Do not cache an empty/unsupported response as a successful lookup.
-        if names[0]:
-            with self._lock:
+            # Use the existing signed-in session only on Bandcamp itself,
+            # over HTTPS, and never forward account cookies to a redirect.
+            if (parsed.scheme == "https" and parsed.hostname
+                    and parsed.hostname.lower().endswith(".bandcamp.com")
+                    and parsed.port in (None, 443) and not parsed.username
+                    and not parsed.password):
+                response = self.request("GET", url, retries=1,
+                                        timeout=min(self.timeout, 20),
+                                        allow_redirects=False)
+                try:
+                    status = response.status_code
+                    if status == 200:
+                        names = release_response_names(status, response.text)
+                finally:
+                    response.close()
+                if status != 200 and not 300 <= status < 400:
+                    raise BandcampError(f"HTTP {status}")
+                public = 300 <= status < 400
+            else:
+                public = True
+
+            if public:
+                session = make_http_session(self.proxy)
+                try:
+                    response = session.get(url, timeout=min(self.timeout, 20))
+                    try:
+                        names = release_response_names(response.status_code, response.text)
+                    finally:
+                        response.close()
+                finally:
+                    session.close()
+            if not names[0]:
+                self._log(tr("Название страницы Bandcamp не найдено: {page}",
+                             page=host or url), "warn")
+        except Exception as exc:
+            self._log(tr("Не удалось прочитать страницу Bandcamp {page}: {error}",
+                         page=host or url, error=exc), "warn")
+
+        with self._lock:
+            if names[0]:
                 self._label_cache[url] = names
                 self._label_cache.move_to_end(url)
                 while len(self._label_cache) > LABEL_CACHE_ENTRIES:
                     self._label_cache.popitem(last=False)
+            if host:
+                # Short negative cache limits repeated failed requests without
+                # making a temporary challenge a permanent failure.
+                old = self._storefront_cache.get(host)
+                if names[0] or not old or not old[0]:
+                    expiry = float("inf") if names[0] else time.monotonic() + 60
+                    self._storefront_cache[host] = (names[0], expiry)
+                    self._storefront_cache.move_to_end(host)
+                while len(self._storefront_cache) > LABEL_CACHE_ENTRIES:
+                    self._storefront_cache.popitem(last=False)
         return names
 
 
@@ -1854,12 +1941,7 @@ class DownloadJob:
                     if credited_artist:
                         item.page_artist = credited_artist
                     if not owner:
-                        self._log(
-                            tr("Не удалось определить лейбл для {artist} — {title}: {error}",
-                               artist=item.artist, title=item.title,
-                               error=tr("неизвестно")),
-                            "warn",
-                        )
+                        item.label = storefront_fallback(item.item_url) or item.label
                 except Exception as exc:
                     self._log(
                         tr(

@@ -220,10 +220,13 @@ A `/` creates subfolders. Characters invalid on Windows are replaced with `-`,
 and reserved names (`CON`, `NUL`, …) are escaped. Example:
 `{label}/{artist}/{album}` groups releases by the name of the Bandcamp page
 that hosts them, then by the credited release artist. This also works for
-artist-owned pages (the first two folder names may match). Release HTML is
-read without account cookies only when `{label}` is used. If unavailable,
-collection/download metadata is used. Existing-file detection for this layout
-is confirmed at download time; previously downloaded files are not moved.
+artist-owned pages (the first two folder names may match). Page names are
+cached by host; artist credits are resolved separately for each release.
+The signed-in session is used only on HTTPS Bandcamp subdomains without
+following redirects; custom domains and redirects use a separate session
+without account cookies. If the page is unavailable, its URL hostname is used
+(e.g. `examplerecords` for `examplerecords.bandcamp.com`). Existing-file
+detection is confirmed at download time; previously downloaded files are not moved.
 
 ## Tests
 
