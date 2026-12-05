@@ -215,6 +215,7 @@ class ActionMixin:
         self._clear_art_cache()
         self._show_preview(None)
         self._mark_existing(self.items)
+        self._update_purchase_date_choices()
         self._rebuild_tree()
 
         self.username_var.set(username)

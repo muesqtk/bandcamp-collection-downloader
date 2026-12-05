@@ -194,6 +194,10 @@ class AppBase:
         self._sort_reverse = False
         self._refresh_after = None
         self._search_after = None
+        # Фильтр по дате покупки. Ключ хранится в ISO-виде, чтобы фильтр
+        # не зависел от языка интерфейса и формата отображения даты.
+        self.purchase_date_var = tk.StringVar(value=tr("Все даты"))
+        self._purchase_date_keys: dict[str, str] = {}
 
         self.verbose_var = tk.BooleanVar(value=False)
 
@@ -706,6 +710,23 @@ class AppBase:
         type_combo.pack(side="left", padx=(6, 12))
         type_combo.bind("<<ComboboxSelected>>",
                         lambda _e: self._rebuild_tree())
+
+        ttk.Label(filters, text="Дата покупки:").pack(side="left")
+        self.purchase_date_combo = ttk.Combobox(
+            filters,
+            textvariable=self.purchase_date_var,
+            values=[tr("Все даты")],
+            state="readonly",
+            width=18,
+        )
+        self.purchase_date_combo.pack(side="left", padx=(6, 12))
+        self.purchase_date_combo.bind(
+            "<<ComboboxSelected>>", lambda _e: self._rebuild_tree()
+        )
+        Tooltip(
+            self.purchase_date_combo,
+            tr("Показывать и выбирать покупки только за указанную дату."),
+        )
 
         self.missing_only_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
@@ -1262,8 +1283,46 @@ class AppBase:
         return bool(
             self.search_var.get().strip()
             or self.type_filter_var.get() != tr("Все")
+            or self._selected_purchase_date_key()
             or self.missing_only_var.get()
         )
+
+    def _selected_purchase_date_key(self) -> str:
+        return self._purchase_date_keys.get(self.purchase_date_var.get(), "")
+
+    def _update_purchase_date_choices(self) -> None:
+        """Строит список дат с количеством покупок за каждую дату."""
+        counts: dict[str, int] = {}
+        for item in self.items:
+            dt = item.purchased_dt
+            key = dt.date().isoformat() if dt else ""
+            counts[key] = counts.get(key, 0) + 1
+
+        values = [tr("Все даты")]
+        mapping: dict[str, str] = {}
+        for key in sorted((k for k in counts if k), reverse=True):
+            # Формат даты остаётся локализованным, а ключ — стабильным.
+            import datetime as _dt
+            date_obj = _dt.date.fromisoformat(key)
+            display = (
+                date_obj.strftime("%d.%m.%Y")
+                if get_language() == "ru"
+                else date_obj.isoformat()
+            )
+            label = f"{display} ({counts[key]})"
+            values.append(label)
+            mapping[label] = key
+        if counts.get(""):
+            label = f"{tr('Без даты')} ({counts['']})"
+            values.append(label)
+            mapping[label] = "__missing__"
+
+        current_key = self._selected_purchase_date_key()
+        self._purchase_date_keys = mapping
+        self.purchase_date_combo.configure(values=values)
+        selected = next((label for label, key in mapping.items()
+                         if key == current_key), tr("Все даты"))
+        self.purchase_date_var.set(selected)
 
     @staticmethod
     def _is_complete(item: core.CollectionItem) -> bool:
@@ -1274,6 +1333,7 @@ class AppBase:
     def _show_items(self) -> list[core.CollectionItem]:
         query = self.search_var.get().strip().casefold()
         kind_filter = self.type_filter_var.get()
+        date_filter = self._selected_purchase_date_key()
         only_missing = self.missing_only_var.get()
 
         result: list[core.CollectionItem] = []
@@ -1285,6 +1345,13 @@ class AppBase:
                 continue
             if kind_filter == tr("Треки") and item.is_album:
                 continue
+            if date_filter:
+                purchased = item.purchased_dt
+                if date_filter == "__missing__":
+                    if purchased:
+                        continue
+                elif not purchased or purchased.date().isoformat() != date_filter:
+                    continue
             if only_missing and self._is_complete(item):
                 continue
             result.append(item)
@@ -1451,6 +1518,7 @@ class AppBase:
             text += tr(
                 " · показано: {count}", count=len(self._visible_keys)
             )
+        text += tr(" · покупок: {count}", count=len(self._visible_keys))
         self.selection_var.set(text)
         self._sync_action_buttons()
 
@@ -1927,6 +1995,7 @@ class AppBase:
                 pass
         if status_text:
             self._set_status(status_text)
+        self._update_purchase_date_choices()
         self._rebuild_tree()
         self._show_preview(preview_key)
         self._sync_extract_controls()

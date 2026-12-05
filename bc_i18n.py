@@ -83,6 +83,9 @@ EN: dict[str, str] = {
     "Войти…": "Sign in…",
     "Поиск:": "Search:",
     "Тип:": "Type:",
+    "Дата покупки:": "Purchase date:",
+    "Все даты": "All dates",
+    "Без даты": "No date",
     "Только не скачанные": "Missing only",
     "Снять все": "Clear all",
     "Выбрать все": "Select all",
@@ -158,6 +161,7 @@ EN: dict[str, str] = {
     "Выбрано: {selected} из {total}": "Selected: {selected} of {total}",
     "0 из {total}": "0 of {total}",
     " · показано: {count}": " · shown: {count}",
+    " · покупок: {count}": " · purchases: {count}",
     " · куплено {date}": " · purchased {date}",
     "Сохранённый профиль: {username}.": "Saved profile: {username}.",
     "Скачать выбранные ({count})": "Download selected ({count})",
@@ -198,6 +202,8 @@ EN: dict[str, str] = {
         "Where to read Bandcamp cookies from. “Auto” tries browsers one by one. Cookies are kept in memory only.",
     "Фильтр по исполнителю, названию релиза или трека. Escape очищает поле.":
         "Filter by artist, release or track title. Escape clears the field.",
+    "Показывать и выбирать покупки только за указанную дату.":
+        "Show and select purchases for the chosen date only.",
     "Если выбранного формата нет у конкретной покупки, будет скачан лучший доступный — предупреждение появится в журнале.":
         "If a purchase does not offer the selected format, the best available one is downloaded and a warning is written to the log.",
     "Сколько позиций скачивать одновременно (1–16). Слишком большое значение может ускорить появление HTTP 429.":
